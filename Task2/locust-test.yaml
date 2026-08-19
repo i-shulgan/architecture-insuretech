@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scaletestapp-locustfile
+data:
+  locustfile.py: |
+    from locust import HttpUser, between, task
+
+
+    class WebsiteUser(HttpUser):
+        wait_time = between(1, 5)
+
+        @task
+        def index(self):
+            self.client.get("/")
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: scaletestapp-locust
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: scaletestapp-locust
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: locust
+          image: locustio/locust:2.46.3
+          args:
+            - -f
+            - /mnt/locust/locustfile.py
+            - --headless
+            - --host
+            - http://scaletestapp
+            - --users
+            - "1500"
+            - --spawn-rate
+            - "5"
+            - --run-time
+            - 160s
+            - --stop-timeout
+            - "5"
+            - --only-summary
+          volumeMounts:
+            - name: locustfile
+              mountPath: /mnt/locust
+              readOnly: true
+      volumes:
+        - name: locustfile
+          configMap:
+            name: scaletestapp-locustfile

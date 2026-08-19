@@ -1,0 +1,82 @@
+Task2 — подтверждение масштабирования HPA
+Дата теста: 2026-08-17
+Объект масштабирования: pod-реплики Deployment приложения scaletestapp
+
+Проверенная конфигурация
+-----------------------
+Deployment: scaletestapp
+Начальное количество реплик: 1
+Запрос памяти: 30Mi
+Лимит памяти: 30Mi
+Целевое потребление памяти HPA: 80%
+Диапазон HPA: 1..10 реплик
+Нагрузка: Locust 2.46.3, тот же Task2/locustfile.py, внутрикластерная цель http://scaletestapp
+Воспроизводимый манифест нагрузки: Task2/locust-test.yaml
+
+Образ, использованный в прогоне
+-------------------------------
+Стенд на arm64, официальный образ публикуется только для linux/amd64, поэтому прогон
+шёл под эмуляцией через локальный tag. Tag указывает на тот же образ, что закреплён
+по digest в deployment.yaml:
+
+$ docker image inspect scaletestapp-amd64:task2-test --format '{{json .RepoDigests}} {{.Architecture}} {{.Id}}'
+["ghcr.io/yandex-practicum/scaletestapp@sha256:eff20ae3ae2d596375f9ed6d612a78d149a35a66cd2907ea90d7175ca918c993"] amd64 sha256:fdd68d1d1d533815cbccaa681cbbbecd8179f6bf0351dd8ab87461423764f5c1
+
+1. Начальное состояние при постепенном росте нагрузки
+-----------------------------------------------------
+2026-08-17T11:29:30+03:00
+NAME           REFERENCE                 TARGETS           MINPODS   MAXPODS   REPLICAS
+scaletestapp   Deployment/scaletestapp   memory: 54%/80%   1         10        1
+
+NAME                            READY   STATUS    RESTARTS
+scaletestapp-856896f797-lxc8c   1/1     Running   0
+
+NAME                            CPU(cores)   MEMORY(bytes)
+scaletestapp-856896f797-lxc8c   3m           16Mi
+
+2. Цель превышена, HPA добавил реплику
+--------------------------------------
+2026-08-17T11:31:21+03:00
+NAME           REFERENCE                 TARGETS           MINPODS   MAXPODS   REPLICAS
+scaletestapp   Deployment/scaletestapp   memory: 99%/80%   1         10        2
+
+NAME                            READY   STATUS    RESTARTS
+scaletestapp-856896f797-85r95   1/1     Running   0
+scaletestapp-856896f797-lxc8c   1/1     Running   0
+
+NAME                            CPU(cores)   MEMORY(bytes)
+scaletestapp-856896f797-lxc8c   33m          29Mi
+
+3. Locust завершил тест без ошибок
+---------------------------------
+[2026-08-17 08:29:16,046] task2-locust/INFO/locust.main: Starting Locust 2.46.3
+[2026-08-17 08:29:16,046] task2-locust/INFO/locust.main: Run time limit set to 160 seconds
+[2026-08-17 08:29:16,046] task2-locust/INFO/locust.runners: Ramping to 1500 users at a rate of 5.00 per second
+[2026-08-17 08:31:55,970] task2-locust/INFO/locust.main: --run-time limit reached, shutting down
+[2026-08-17 08:31:56,021] task2-locust/INFO/locust.main: Shutting down (exit code 0)
+
+Type     Name     # reqs      # fails   Avg   Min   Max   Med   req/s   failures/s
+GET      /         21815      0(0.00%)     1     0    81     1   136.37         0.00
+
+4. Стабильное состояние после масштабирования
+---------------------------------------------
+2026-08-17T11:32:43+03:00
+NAME           REFERENCE                 TARGETS           MINPODS   MAXPODS   REPLICAS
+scaletestapp   Deployment/scaletestapp   memory: 76%/80%   1         10        2
+
+NAME           READY   UP-TO-DATE   AVAILABLE
+scaletestapp   2/2     2            2
+
+NAME                            READY   STATUS    RESTARTS   MEMORY(bytes)
+scaletestapp-856896f797-85r95   1/1     Running   0          16Mi
+scaletestapp-856896f797-lxc8c   1/1     Running   0          28Mi
+
+Значимые состояние и событие HPA:
+ScalingActive=True, reason=ValidMetricFound
+SuccessfulRescale: New size: 2; reason: memory resource utilization (percentage of request) above target
+
+Результат
+---------
+HPA зафиксировал потребление памяти выше цели 80% и изменил количество pod-реплик
+Deployment приложения с 1 до 2. Обе реплики были доступны без перезапусков, а после
+завершения нагрузочного теста среднее потребление опустилось ниже целевого значения.
