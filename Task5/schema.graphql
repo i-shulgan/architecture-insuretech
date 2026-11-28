@@ -1,0 +1,95 @@
+"""
+GraphQL API сервиса client-info.
+
+Схема позволяет получить данные клиента, документы и родственников в любой
+комбинации внутри одного запроса. Для паритета с REST-контрактом сохранены
+прямые queries документов и родственников.
+
+Ограничения на стороне сервера (не выражаются в SDL, но обязательны в реализации):
+- батчинг связанных выборок (DataLoader) — иначе вложенные поля дают N+1 к БД;
+- лимиты глубины и сложности запроса, тайм-аут выполнения — GraphQL снимает
+  over-/under-fetching, но не стоимость тяжёлого запроса;
+- наблюдаемость по имени операции: латентность, ошибки, стоимость запроса.
+"""
+schema {
+  query: Query
+}
+
+"""
+Право доступа, требуемое для чтения поля.
+"""
+enum Scope {
+  """Чтение основной карточки клиента."""
+  CLIENT_READ
+
+  """Чтение документов клиента — персональные данные."""
+  CLIENT_DOCUMENTS_READ
+}
+
+"""
+Авторизация на уровне отдельного поля.
+
+Документы клиента чувствительнее остальной карточки, поэтому право проверяется
+в резолвере конкретного поля, а не один раз на весь запрос: один и тот же
+запрос может вернуть карточку клиента и при этом отказать в документах.
+"""
+directive @auth(requires: Scope!) on FIELD_DEFINITION
+
+type Query {
+  """
+  Возвращает клиента по идентификатору.
+
+  Покрывает GET /clients/{id}. Поля documents и relatives покрывают вложенные
+  REST-ресурсы без дополнительных клиентских запросов.
+  """
+  client(id: ID!): Client @auth(requires: CLIENT_READ)
+
+  """
+  Прямой эквивалент GET /clients/{id}/documents.
+
+  Для составного сценария предпочтительно поле Client.documents: оно позволяет
+  получить сведения о клиенте и документы одним GraphQL-запросом.
+  """
+  documents(clientId: ID!): [Document!]! @auth(requires: CLIENT_DOCUMENTS_READ)
+
+  """
+  Прямой эквивалент GET /clients/{id}/relatives.
+
+  Для составного сценария предпочтительно поле Client.relatives: оно позволяет
+  получить сведения о клиенте и родственников одним GraphQL-запросом.
+  """
+  relatives(clientId: ID!): [Relative!]! @auth(requires: CLIENT_READ)
+}
+
+type Client {
+  id: ID!
+  name: String
+  age: Int
+
+  """
+  Документы клиента. Покрывает GET /clients/{id}/documents.
+  Пустой список означает, что документов нет.
+  """
+  documents: [Document!]! @auth(requires: CLIENT_DOCUMENTS_READ)
+
+  """
+  Родственники клиента. Покрывает GET /clients/{id}/relatives.
+  Пустой список означает, что родственников нет.
+  """
+  relatives: [Relative!]! @auth(requires: CLIENT_READ)
+}
+
+type Document {
+  id: ID!
+  type: String
+  number: String
+  issueDate: String
+  expiryDate: String
+}
+
+type Relative {
+  id: ID!
+  relationType: String
+  name: String
+  age: Int
+}
